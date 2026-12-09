@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  Linking,
   StatusBar,
   TextInput,
   ActivityIndicator,
@@ -40,114 +41,73 @@ const TRUST_POINTS = [
 
 export default function LoginScreen() {
   const { width } = useWindowDimensions();
-  const { signIn, signOut } = useAuthActions();
-  const [isSignUp, setIsSignUp] = useState(true);
+  const { signIn } = useAuthActions();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
 
   const isDesktop = width >= 1080;
   const isTablet = width >= 760;
 
-  const submitAccountRequest = async (displayName: string) => {
-    await signIn('password', {
-      email: email.trim().toLowerCase(),
-      password,
-      name: displayName,
-      flow: 'signUp',
-    });
+  const requestAccess = async () => {
+    const message = encodeURIComponent(
+      `Hi Diamond Angels, I would like to request access to view the Angels. My name is ____ and my email is ${email.trim() || '____'}.`
+    );
     try {
-      await signOut();
-    } catch {}
-    setIsSignUp(false);
-    Alert.alert('Request submitted', 'Your account request is with the agency admin. You can sign in after it is approved.');
-  };
-
-  const showApprovalMessage = (message: string) => {
-    const normalized = message.toLowerCase();
-    return normalized.includes('approval') || normalized.includes('pending') || normalized.includes('declined');
+      await Linking.openURL(`https://wa.me/27789410378?text=${message}`);
+    } catch {
+      Alert.alert('Unable to open WhatsApp', 'Please message the agency admin directly to request access.');
+    }
   };
 
   const handleEmail = async () => {
-    if (!email.trim() || !password.trim()) {
-      Alert.alert('Missing fields', 'Please enter email and password.');
-      return;
-    }
-    if (isSignUp && !name.trim()) {
-      Alert.alert('Missing name', 'Please enter your name.');
-      return;
-    }
-    if (password.length < 6) {
-      Alert.alert('Weak password', 'Password must be at least 6 characters.');
+    const normalizedEmail = email.trim().toLowerCase();
+    const credential = password.trim();
+    if (!normalizedEmail || !credential) {
+      Alert.alert('Missing details', 'Enter your email and password or one-time PIN.');
       return;
     }
 
+    const isOneTimePin = /^[A-Za-z]{5}$/.test(credential);
+    const normalizedPin = credential.toUpperCase();
     setLoading(true);
     try {
-      const authParams = {
-        email: email.trim().toLowerCase(),
-        password,
-        flow: isSignUp ? 'signUp' : 'signIn',
-        ...(isSignUp ? { name: name.trim() } : {}),
-      };
-      await signIn('password', authParams);
-      if (isSignUp) {
-        try {
-          await signOut();
-        } catch {}
-        setIsSignUp(false);
-        Alert.alert('Request submitted', 'Your account request is with the agency admin. You can sign in after it is approved.');
-      }
-    } catch (e: any) {
-      const msg = e?.message || 'Something went wrong.';
-
-      if (!isSignUp && msg.toLowerCase().includes('invalidaccountid')) {
-        try {
-          await submitAccountRequest(name.trim() || email.trim().split('@')[0]);
-          return;
-        } catch (retryError: any) {
-          const retryMsg = retryError?.message || '';
-          if (showApprovalMessage(retryMsg)) {
-            Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
-          } else if (retryMsg.toLowerCase().includes('already') || retryMsg.toLowerCase().includes('exist')) {
-            Alert.alert('Incorrect Password', 'An account with this email exists but the password is incorrect. Please try again.');
-          } else {
-            Alert.alert('Sign In Failed', 'No account found with this email. Please sign up first.');
-          }
-          return;
-        }
-      }
-
-      if (isSignUp && (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('exist') || msg.toLowerCase().includes('invalidaccountid'))) {
+      if (isOneTimePin) {
         try {
           await signIn('password', {
-            email: email.trim().toLowerCase(),
-            password,
+            email: normalizedEmail,
+            password: normalizedPin,
             flow: 'signIn',
+            accessPin: normalizedPin,
           });
-          setIsSignUp(false);
-          return;
-        } catch (retryError: any) {
-          const retryMsg = retryError?.message || '';
-          if (showApprovalMessage(retryMsg)) {
-            Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
-          } else {
-            Alert.alert('Account Exists', 'An account with this email already exists. Please sign in and check your password.');
-          }
-          return;
+        } catch {
+          await signIn('password', {
+            email: normalizedEmail,
+            password: normalizedPin,
+            flow: 'signUp',
+            accessPin: normalizedPin,
+          });
         }
+        return;
       }
 
-      if (showApprovalMessage(msg)) {
-        Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
-      } else if (msg.toLowerCase().includes('invalid password') || msg.toLowerCase().includes('credentials')) {
-        Alert.alert('Invalid Credentials', 'Please check your email and password.');
-      } else if (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('securityerror')) {
-        Alert.alert('Browser Restriction', 'Refresh the page and try again.');
+      await signIn('password', {
+        email: normalizedEmail,
+        password: credential,
+        flow: 'signIn',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Something went wrong.';
+      const normalizedMessage = message.toLowerCase();
+      if (normalizedMessage.includes('pin') || normalizedMessage.includes('invitation') || normalizedMessage.includes('expired') || normalizedMessage.includes('locked')) {
+        Alert.alert('Access PIN not accepted', 'Check the email address and one-time PIN, or ask the agency admin for a new invite.');
+      } else if (normalizedMessage.includes('invalid') || normalizedMessage.includes('credential') || normalizedMessage.includes('account') || normalizedMessage.includes('secret')) {
+        Alert.alert('Sign in failed', 'Check your email and password or one-time PIN.');
+      } else if (normalizedMessage.includes('security')) {
+        Alert.alert('Browser restriction', 'Refresh the page and try again.');
       } else {
-        Alert.alert(isSignUp ? 'Sign Up Failed' : 'Sign In Failed', msg);
+        Alert.alert('Sign in failed', message);
       }
     } finally {
       setLoading(false);
@@ -190,7 +150,7 @@ export default function LoginScreen() {
                     Book premium talent with a proper agency dashboard built for web.
                   </Text>
                   <Text style={[st.heroBody, isDesktop ? st.heroBodyDesktop : null]}>
-                    Request access to Diamond Angels&apos; private talent platform. An agency admin must approve your account before you can sign in.
+                    A private talent platform for invited members. Sign in with your password or the one-time PIN shared by an agency admin.
                   </Text>
                 </View>
 
@@ -223,39 +183,14 @@ export default function LoginScreen() {
 
               <View style={[st.authCard, isDesktop ? st.authCardDesktop : null]}>
                 <View style={st.authCardHeader}>
-                  <Text style={st.authEyebrow}>{isSignUp ? 'Create account' : 'Welcome back'}</Text>
-                  <Text style={st.authTitle}>{isSignUp ? 'Get started' : 'Sign in to continue'}</Text>
+                  <Text style={st.authEyebrow}>MEMBER ACCESS</Text>
+                  <Text style={st.authTitle}>Sign in to continue</Text>
                   <Text style={st.authSub}>
-                    {isSignUp
-                      ? 'Submit an account request. You can sign in after an agency admin approves it.'
-                      : 'Use your email and password to access your account.'}
+                    Use your email and password. First-time members can enter their five-letter PIN to activate access.
                   </Text>
                 </View>
 
-                <View style={st.toggle}>
-                  <TouchableOpacity style={[st.togBtn, isSignUp && st.togActive]} onPress={() => setIsSignUp(true)}>
-                    <Text style={[st.togText, isSignUp && st.togTextActive]}>Sign Up</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[st.togBtn, !isSignUp && st.togActive]} onPress={() => setIsSignUp(false)}>
-                    <Text style={[st.togText, !isSignUp && st.togTextActive]}>Sign In</Text>
-                  </TouchableOpacity>
-                </View>
-
                 <View style={st.form}>
-                  {isSignUp && (
-                    <View style={st.inputRow}>
-                      <Ionicons name="person-outline" size={18} color={C.muted} style={st.inputIcon} />
-                      <TextInput
-                        style={st.input}
-                        placeholder="Full Name"
-                        placeholderTextColor={C.muted}
-                        value={name}
-                        onChangeText={setName}
-                        autoCapitalize="words"
-                      />
-                    </View>
-                  )}
-
                   <View style={st.inputRow}>
                     <Ionicons name="mail-outline" size={18} color={C.muted} style={st.inputIcon} />
                     <TextInput
@@ -274,7 +209,7 @@ export default function LoginScreen() {
                     <Ionicons name="lock-closed-outline" size={18} color={C.muted} style={st.inputIcon} />
                     <TextInput
                       style={[st.input, st.passwordInput]}
-                      placeholder="Password"
+                      placeholder="Password or one-time PIN"
                       placeholderTextColor={C.muted}
                       value={password}
                       onChangeText={setPassword}
@@ -295,14 +230,25 @@ export default function LoginScreen() {
                     {loading ? (
                       <ActivityIndicator color={C.black} />
                     ) : (
-                      <Text style={st.mainBtnText}>{isSignUp ? 'Create Account' : 'Sign In'}</Text>
+                      <Text style={st.mainBtnText}>Sign In</Text>
                     )}
                   </TouchableOpacity>
                 </View>
 
+                <TouchableOpacity
+                  style={st.whatsAppButton}
+                  onPress={requestAccess}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Request private platform access on WhatsApp"
+                >
+                  <Ionicons name="logo-whatsapp" size={19} color={C.success} />
+                  <Text style={st.whatsAppText}>Request access on WhatsApp</Text>
+                </TouchableOpacity>
+
                 <View style={st.authHint}>
                   <Ionicons name="shield-checkmark-outline" size={16} color={C.sub} />
-                  <Text style={st.authHintText}>Web sign in requires account creation and gives access to the live platform.</Text>
+                  <Text style={st.authHintText}>An admin will issue a one-time PIN. Use it to activate your account and create your password.</Text>
                 </View>
 
                 <Text style={st.footer}>By continuing, you agree to our Terms of Service and Privacy Policy.</Text>
@@ -614,6 +560,19 @@ const st = StyleSheet.create({
     fontWeight: '800',
     color: C.black,
   },
+  whatsAppButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    minHeight: 48,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 12,
+    backgroundColor: C.card,
+  },
+  whatsAppText: { color: C.text, fontSize: 14, fontWeight: '700' },
   authHint: {
     flexDirection: 'row',
     alignItems: 'center',

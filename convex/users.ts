@@ -12,9 +12,11 @@ export const getCurrentUser = query({
       email: v.optional(v.string()),
       role: v.optional(v.string()),
       image: v.optional(v.string()),
+      phone: v.optional(v.string()),
       accessStatus: v.optional(
         v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected"))
       ),
+      mustSetPassword: v.optional(v.boolean()),
     }),
     v.null()
   ),
@@ -31,7 +33,9 @@ export const getCurrentUser = query({
       email: user.email,
       role: user.role,
       image: user.image,
+      phone: user.phone,
       accessStatus: user.accessStatus,
+      mustSetPassword: user.mustSetPassword,
     };
   },
 });
@@ -45,8 +49,8 @@ export const setRole = mutation({
 
     const user = await ctx.db.get(userId);
     if (!user) throw new Error("User not found");
-    if (user.accessStatus === "pending" || user.accessStatus === "rejected") {
-      throw new Error("Your account must be approved before you can continue.");
+    if (user.accessStatus === "pending" || user.accessStatus === "rejected" || user.mustSetPassword) {
+      throw new Error("Complete account setup before choosing a role.");
     }
     if (user.role) throw new Error("Your account role has already been set.");
 
@@ -60,64 +64,6 @@ export const setRole = mutation({
   },
 });
 
-export const listPendingAccountRequests = query({
-  args: {},
-  returns: v.array(
-    v.object({
-      _id: v.id("users"),
-      _creationTime: v.number(),
-      name: v.optional(v.string()),
-      email: v.optional(v.string()),
-    })
-  ),
-  handler: async (ctx) => {
-    const adminId = await getAuthUserId(ctx);
-    if (!adminId) throw new Error("Not authenticated");
-    const admin = await ctx.db.get(adminId);
-    if (!admin || admin.role !== "admin" || admin.accessStatus === "pending" || admin.accessStatus === "rejected") {
-      throw new Error("Admin access required");
-    }
-
-    const pendingUsers = await ctx.db
-      .query("users")
-      .withIndex("by_accessStatus", (q) => q.eq("accessStatus", "pending"))
-      .order("asc")
-      .collect();
-
-    return pendingUsers.map(({ _id, _creationTime, name, email }) => ({
-      _id,
-      _creationTime,
-      name,
-      email,
-    }));
-  },
-});
-
-export const reviewAccountRequest = mutation({
-  args: {
-    userId: v.id("users"),
-    decision: v.union(v.literal("approved"), v.literal("rejected")),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const adminId = await getAuthUserId(ctx);
-    if (!adminId) throw new Error("Not authenticated");
-    const admin = await ctx.db.get(adminId);
-    if (!admin || admin.role !== "admin" || admin.accessStatus === "pending" || admin.accessStatus === "rejected") {
-      throw new Error("Admin access required");
-    }
-    if (admin._id === args.userId) throw new Error("You cannot review your own account.");
-
-    const requestedUser = await ctx.db.get(args.userId);
-    if (!requestedUser || requestedUser.accessStatus !== "pending") {
-      throw new Error("This access request is no longer pending.");
-    }
-
-    await ctx.db.patch(requestedUser._id, { accessStatus: args.decision });
-    return null;
-  },
-});
-
 export const checkAndLinkOnboardedTalent = mutation({
   args: {},
   returns: v.boolean(),
@@ -126,7 +72,7 @@ export const checkAndLinkOnboardedTalent = mutation({
     if (!userId) return false;
 
     const user = await ctx.db.get(userId);
-    if (!user || user.accessStatus === "pending" || user.accessStatus === "rejected") return false;
+    if (!user || user.accessStatus === "pending" || user.accessStatus === "rejected" || user.mustSetPassword) return false;
 
     // Already has a role — nothing to link
     if (user.role) return false;

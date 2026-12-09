@@ -1,6 +1,6 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireApprovedUser, requireAdmin } from "./access";
 
 const gigReturn = v.object({
   _id: v.id("gigs"),
@@ -35,12 +35,10 @@ export const createGig = mutation({
   },
   returns: v.id("gigs"),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-
-    const user = await ctx.db.get(userId);
-    if (!user || !["admin", "client"].includes(user.role ?? ""))
+    const user = await requireApprovedUser(ctx);
+    if (!["admin", "client"].includes(user.role ?? "")) {
       throw new Error("Only admins and clients can create gigs");
+    }
 
     return await ctx.db.insert("gigs", {
       ...args,
@@ -67,20 +65,17 @@ export const updateGig = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-
-    const user = await ctx.db.get(userId);
-    if (!user) throw new Error("User not found");
-
+    const user = await requireApprovedUser(ctx);
     const gig = await ctx.db.get(args.gigId);
     if (!gig) throw new Error("Gig not found");
 
-    // Admins can edit any gig; clients can edit gigs they created
     const isAdmin = user.role === "admin";
-    const isOwner = gig.createdBy === userId;
+    const isOwner = user.role === "client" && gig.createdBy === user._id;
     if (!isAdmin && !isOwner) {
       throw new Error("Not authorized to edit this gig");
+    }
+    if (!isAdmin && args.status !== undefined) {
+      throw new Error("Only admins can change gig status.");
     }
 
     const { gigId, ...updates } = args;
@@ -115,8 +110,7 @@ export const listGigs = query({
   args: { status: v.optional(v.string()) },
   returns: v.array(gigReturn),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    await requireApprovedUser(ctx);
 
     let gigs;
     if (args.status) {
@@ -164,8 +158,7 @@ export const getGig = query({
   args: { gigId: v.id("gigs") },
   returns: v.union(gigReturn, v.null()),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
+    await requireApprovedUser(ctx);
 
     const gig = await ctx.db.get(args.gigId);
     if (!gig) return null;
@@ -202,12 +195,10 @@ export const expressInterest = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-
-    const user = await ctx.db.get(userId);
-    if (!user || user.role !== "talent")
-      throw new Error("Only talent can express interest");
+    const user = await requireApprovedUser(ctx);
+    if (user.role !== "talent") throw new Error("Only talent can express interest");
+    const gig = await ctx.db.get(args.gigId);
+    if (!gig || gig.status !== "open") throw new Error("This gig is not open for interest.");
 
     const profiles = await ctx.db
       .query("talentProfiles")
@@ -239,11 +230,8 @@ export const withdrawInterest = mutation({
   args: { gigId: v.id("gigs") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-
-    const user = await ctx.db.get(userId);
-    if (!user) throw new Error("User not found");
+    const user = await requireApprovedUser(ctx);
+    if (user.role !== "talent") throw new Error("Only talent can withdraw interest");
 
     const profiles = await ctx.db
       .query("talentProfiles")
@@ -285,8 +273,12 @@ export const getGigInterests = query({
   args: { gigId: v.id("gigs") },
   returns: v.array(talentProfileReturn),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    const user = await requireApprovedUser(ctx);
+    const gig = await ctx.db.get(args.gigId);
+    if (!gig) return [];
+    if (user.role !== "admin" && (user.role !== "client" || gig.createdBy !== user._id)) {
+      throw new Error("You do not have access to this gig's interested talent.");
+    }
 
     const interests = await ctx.db
       .query("gigInterests")
@@ -334,11 +326,8 @@ export const getMyInterests = query({
     })
   ),
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) return [];
-
-    const user = await ctx.db.get(userId);
-    if (!user) return [];
+    const user = await requireApprovedUser(ctx);
+    if (user.role !== "talent") throw new Error("Only talent can view their interests.");
 
     const profiles = await ctx.db
       .query("talentProfiles")
@@ -467,10 +456,8 @@ export const seedDemoGigsFromDashboard = mutation({
   args: {},
   returns: v.number(),
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-    const user = await ctx.db.get(userId);
-    if (!user || user.role !== "admin") throw new Error("Admin only");
+    const admin = await requireAdmin(ctx);
+    const userId = admin._id;
 
     const existing = await ctx.db.query("gigs").take(1);
     if (existing.length > 0) return 0;
@@ -631,11 +618,8 @@ export const migrateGigs = mutation({
   args: {},
   returns: v.number(),
   handler: async (ctx) => {
-    // Find an admin user to set as creator
-    const allUsers = await ctx.db.query("users").collect();
-    const adminUser = allUsers.find((u: any) => u.role === "admin");
-    if (!adminUser) throw new Error("No admin user found");
-    const userId = adminUser._id;
+    const admin = await requireAdmin(ctx);
+    const userId = admin._id;
 
     // Delete all existing gigs and their interests
     const allGigs = await ctx.db.query("gigs").collect();
@@ -806,6 +790,7 @@ export const migrateGigs = mutation({
 export const updateCompensationRates = mutation({
   args: {},
   handler: async (ctx) => {
+    await requireAdmin(ctx);
     const gigs = await ctx.db.query("gigs").collect();
     
     const updates = [
@@ -829,6 +814,7 @@ export const updateDevaltGig = mutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
+    await requireAdmin(ctx);
     // Find the Devalt gig by title
     const allGigs = await ctx.db.query("gigs").collect();
     const devalt = allGigs.find((g: any) => g.title.includes("Devalt"));

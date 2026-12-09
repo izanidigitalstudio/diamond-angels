@@ -15,7 +15,9 @@ export async function requireApprovedUser(ctx: AuthenticatedContext) {
   if (user.accessStatus === "rejected") {
     throw new Error("Your access request was declined.");
   }
-
+  if (user.mustSetPassword) {
+    throw new Error("Complete your password setup before accessing the platform.");
+  }
   return user;
 }
 
