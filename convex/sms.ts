@@ -1,10 +1,8 @@
 "use node";
 
 import { internalAction, action } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { v } from "convex/values";
-
-const CLICKATELL_API_KEY = "jLV69Rt5TYm-LgOpx1sbZw==";
 
 // Format SA phone numbers to international format (27XXXXXXXXX)
 function formatPhone(phone: string): string {
@@ -31,10 +29,18 @@ export const sendSms = internalAction({
     error: v.optional(v.string()),
   }),
   handler: async (_ctx, args) => {
+    const apiKey = process.env.CLICKATELL_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        error: "Missing CLICKATELL_API_KEY in Convex environment variables.",
+      };
+    }
+
     const phone = formatPhone(args.to);
     
     // Try Clickatell Platform SMS HTTP API (simplest, most reliable)
-    const url = `https://platform.clickatell.com/messages/http/send?apiKey=${encodeURIComponent(CLICKATELL_API_KEY)}&to=${phone}&content=${encodeURIComponent(args.content)}`;
+    const url = `https://platform.clickatell.com/messages/http/send?apiKey=${encodeURIComponent(apiKey)}&to=${phone}&content=${encodeURIComponent(args.content)}`;
     
     try {
       console.log(`[SMS] Sending to ${phone} via Clickatell HTTP API...`);
@@ -54,7 +60,7 @@ export const sendSms = internalAction({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: CLICKATELL_API_KEY,
+          Authorization: apiKey,
         },
         body: JSON.stringify({
           content: args.content,
@@ -81,7 +87,7 @@ export const sendSms = internalAction({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: CLICKATELL_API_KEY,
+          Authorization: apiKey,
         },
         body: JSON.stringify({
           messages: [{ channel: "sms", to: phone, content: args.content }],
@@ -176,22 +182,45 @@ export const sendGigBriefSms = action({
     errors: v.array(v.string()),
   }),
   handler: async (ctx, args) => {
+    const admin = await ctx.runQuery(api.users.getCurrentUser, {});
+    if (!admin || admin.role !== "admin" || admin.accessStatus === "pending" || admin.accessStatus === "rejected" || admin.mustSetPassword) {
+      throw new Error("Admin access required");
+    }
+    if (args.recipients.length === 0 || args.recipients.length > 100) {
+      throw new Error("Select between 1 and 100 talent profiles.");
+    }
+    if (new Set(args.recipients.map((recipient) => recipient.profileId)).size !== args.recipients.length) {
+      throw new Error("A talent profile can only be selected once.");
+    }
+    const message = args.message.trim();
+    if (!message || message.length > 1200) throw new Error("Messages must be between 1 and 1200 characters.");
+
+    const profiles = await Promise.all(
+      args.recipients.map(({ profileId }) => ctx.runQuery(api.talent.getProfile, { profileId }))
+    );
+    if (profiles.some((profile) => !profile || profile.status !== "approved" || !profile.phone)) {
+      throw new Error("SMS recipients must be approved talent with a phone number.");
+    }
+
+    const recipients = profiles.map((profile) => ({
+      phone: profile!.phone!,
+      name: `${profile!.firstName ?? ""} ${profile!.lastName ?? ""}`.trim() || "there",
+    }));
     const result = await ctx.runAction(internal.sms.sendBulkSms, {
-      recipients: args.recipients.map((r) => ({
-        phone: r.phone,
-        name: r.name,
-      })),
-      message: args.message,
+      recipients,
+      message,
       personalise: true,
     });
 
-    // Log the SMS in the database
     try {
       await ctx.runMutation(internal.smsLog.logSmsSentInternal, {
+        sentBy: admin._id,
+        gigId: args.gigTitle ? undefined : undefined,
+        recipientIds: args.recipients.map(({ profileId }) => profileId),
         recipientCount: args.recipients.length,
         sent: result.sent,
         failed: result.failed,
-        message: args.message,
+        message,
         gigTitle: args.gigTitle,
         channel: args.channel ?? "sms",
       });

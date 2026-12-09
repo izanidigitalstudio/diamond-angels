@@ -13,8 +13,41 @@ export default defineSchema({
     phoneVerificationTime: v.optional(v.number()),
     isAnonymous: v.optional(v.boolean()),
     role: v.optional(v.string()),
+    accessStatus: v.optional(
+      v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected"))
+    ),
+    mustSetPassword: v.optional(v.boolean()),
+    invitationPinHash: v.optional(v.string()),
+    invitationFlow: v.optional(v.union(v.literal("signIn"), v.literal("signUp"))),
+    setupPinHash: v.optional(v.string()),
+    setupExpiresAt: v.optional(v.number()),
   }).index("email", ["email"])
-    .index("by_role", ["role"]),
+    .index("by_role", ["role"])
+    .index("by_accessStatus", ["accessStatus"]),
+
+  accessInvites: defineTable({
+    name: v.string(),
+    email: v.string(),
+    phone: v.string(),
+    pinHash: v.string(),
+    status: v.union(
+      v.literal("active"),
+      v.literal("used"),
+      v.literal("locked"),
+      v.literal("expired"),
+      v.literal("revoked")
+    ),
+    mode: v.union(v.literal("activation"), v.literal("reset")),
+    role: v.optional(v.union(v.literal("client"), v.literal("talent"))),
+    attempts: v.number(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+    usedBy: v.optional(v.id("users")),
+  })
+    .index("by_email_status", ["email", "status"])
+    .index("by_createdBy", ["createdBy"]),
 
   talentProfiles: defineTable({
     userId: v.id("users"),

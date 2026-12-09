@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireApprovedUser } from "./access";
 
 export const getMyClientProfile = query({
   args: {},
@@ -26,8 +27,8 @@ export const getMyClientProfile = query({
     v.null()
   ),
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) return null;
+    const user = await requireApprovedUser(ctx);
+    const userId = user._id;
 
     const profiles = await ctx.db
       .query("clientProfiles")
@@ -77,11 +78,8 @@ export const upsertClientProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
-
-    const user = await ctx.db.get(userId);
-    if (!user) throw new Error("User not found");
+    const user = await requireApprovedUser(ctx);
+    const userId = user._id;
     if (user.role !== "client") throw new Error("Only clients");
 
     const existing = await ctx.db

@@ -35,11 +35,14 @@ function createLazyScreen(loader: () => React.ComponentType<any>, label: string)
 }
 
 const RoleSelectScreen = createLazyScreen(() => require('./RoleSelectScreen').default, 'role selection');
+const AccountAccessScreen = createLazyScreen(() => require('./AccountAccessScreen').default, 'account access status');
+const PasswordSetupScreen = createLazyScreen(() => require('./PasswordSetupScreen').default, 'password setup');
 const AdminDashboardScreen = createLazyScreen(() => require('./admin/AdminDashboardScreen').default, 'admin dashboard');
 const TalentManagementScreen = createLazyScreen(() => require('./admin/TalentManagementScreen').default, 'talent management');
 const BookingRequestsScreen = createLazyScreen(() => require('./admin/BookingRequestsScreen').default, 'booking requests');
 const GigManagementScreen = createLazyScreen(() => require('./admin/GigManagementScreen').default, 'gig management');
 const NoticesManagementScreen = createLazyScreen(() => require('./admin/NoticesManagementScreen').default, 'notices management');
+const AccessInvitesScreen = createLazyScreen(() => require('./admin/AccessInvitesScreen').default, 'member invitations');
 const SearchTalentScreen = createLazyScreen(() => require('./client/SearchTalentScreen').default, 'talent search');
 const MySelectionsScreen = createLazyScreen(() => require('./client/MySelectionsScreen').default, 'client selections');
 const GigBoardScreen = createLazyScreen(() => require('./client/GigBoardScreen').default, 'gig board');
@@ -72,11 +75,14 @@ function getTabOptions(isDesktop: boolean) {
 }
 
 function AdminNavigator({ isDesktop, restricted }: { isDesktop: boolean; restricted: boolean }) {
+  const accessInvites = useQuery(api.invites.listMyInvites, restricted ? 'skip' : {});
+
   return (
     <AdminTab.Navigator screenOptions={getTabOptions(isDesktop)}>
       <AdminTab.Screen name="Members" component={AdminDashboardScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="people" size={size} color={color} /> }} />
       {!restricted && <AdminTab.Screen name="Talent" component={TalentManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="person-add" size={size} color={color} /> }} />}
       {!restricted && <AdminTab.Screen name="Bookings" component={BookingRequestsScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="calendar" size={size} color={color} /> }} />}
+      {!restricted && <AdminTab.Screen name="Invite" component={AccessInvitesScreen} options={{ tabBarLabel: 'Invite', tabBarBadge: accessInvites?.filter((invite) => invite.status === 'active').length || undefined, tabBarIcon: ({ color, size }: any) => <Ionicons name="key" size={size} color={color} /> }} />}
       <AdminTab.Screen name="Gigs" component={GigManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="megaphone" size={size} color={color} /> }} />
       <AdminTab.Screen name="Notices" component={NoticesManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="newspaper" size={size} color={color} /> }} />
     </AdminTab.Navigator>
@@ -409,7 +415,7 @@ export default function AuthenticatedApp() {
 
   // Auto-link onboarded talent when user has no role
   React.useEffect(() => {
-    if (user && !user.role && !linkChecked) {
+    if (user && user.accessStatus !== 'pending' && user.accessStatus !== 'rejected' && !user.role && !linkChecked) {
       checkAndLink()
         .then(() => {
           setLinkChecked(true);
@@ -443,6 +449,12 @@ export default function AuthenticatedApp() {
     );
   }
 
+  if (user?.accessStatus === 'pending' || user?.accessStatus === 'rejected') {
+    return <AccountAccessScreen status={user.accessStatus} />;
+  }
+
+  if (user?.mustSetPassword) return <PasswordSetupScreen />;
+
   // Show loading while we check for onboarded talent link
   if (!user?.role && !linkChecked) {
     return (
@@ -468,6 +480,10 @@ export default function AuthenticatedApp() {
   })();
 
   const handleUnlock = (access: 'full' | 'restricted' | 'super') => {
+    if (user.role !== 'admin') {
+      setShowPinModal(false);
+      return;
+    }
     setAdminUnlocked(true);
     setIsSuperAdmin(access === 'super');
     setIsRestrictedAdmin(access === 'restricted');
@@ -484,6 +500,7 @@ export default function AuthenticatedApp() {
   };
 
   const handleViewSwitch = (role: string) => {
+    if (role === 'admin' && user.role !== 'admin') return;
     if (role === 'admin' && !adminUnlocked) {
       setShowPinModal(true);
       return;

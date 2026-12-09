@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { requireApprovedUser, requireAdmin } from "./access";
 
 export const listNotices = query({
   args: {},
@@ -15,6 +16,7 @@ export const listNotices = query({
     })
   ),
   handler: async (ctx) => {
+    await requireApprovedUser(ctx);
     // Get pinned first, then rest by newest
     const pinned = await ctx.db
       .query("notices")
@@ -50,6 +52,7 @@ export const createNotice = mutation({
   },
   returns: v.id("notices"),
   handler: async (ctx, args) => {
+    await requireAdmin(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     const user = await ctx.db
@@ -73,6 +76,7 @@ export const togglePin = mutation({
   args: { id: v.id("notices") },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAdmin(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     const notice = await ctx.db.get(args.id);
@@ -86,6 +90,7 @@ export const deleteNotice = mutation({
   args: { id: v.id("notices") },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAdmin(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     await ctx.db.delete(args.id);
@@ -103,6 +108,7 @@ export const updateNotice = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAdmin(ctx);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
     const { id, ...updates } = args;
@@ -120,14 +126,7 @@ export const seedDemoNotices = mutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
-    const user = await ctx.db
-      .query("users")
-      .withIndex("email", (q: any) => q.eq("email", identity.email))
-      .unique();
-    if (!user) throw new Error("User not found");
-    if (user.role !== "admin") throw new Error("Only admins can seed notices");
+    const user = await requireAdmin(ctx);
 
     const existing = await ctx.db.query("notices").first();
     if (existing) throw new Error("Notices already exist. Delete them first to reseed.");
