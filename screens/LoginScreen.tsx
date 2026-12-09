@@ -15,8 +15,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthActions } from '@convex-dev/auth/react';
-import { useMutation } from 'convex/react';
-import { api } from '../convex/_generated/api';
 import { Ionicons } from '@expo/vector-icons';
 
 const C = {
@@ -42,50 +40,34 @@ const TRUST_POINTS = [
 
 export default function LoginScreen() {
   const { width } = useWindowDimensions();
-  const { signIn } = useAuthActions();
-  const setRole = useMutation(api.users.setRole);
+  const { signIn, signOut } = useAuthActions();
   const [isSignUp, setIsSignUp] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
-  const [devLoading, setDevLoading] = useState(false);
 
   const isDesktop = width >= 1080;
   const isTablet = width >= 760;
 
-  const DEV_EMAIL = 'leboggg@gmail.com';
-  const DEV_PASSWORD = 'IzaniDigital@100';
-
-  const handleDevLogin = async () => {
-    setDevLoading(true);
+  const submitAccountRequest = async (displayName: string) => {
+    await signIn('password', {
+      email: email.trim().toLowerCase(),
+      password,
+      name: displayName,
+      flow: 'signUp',
+    });
     try {
-      await signIn('password', {
-        email: DEV_EMAIL,
-        password: DEV_PASSWORD,
-        flow: 'signIn',
-      });
-    } catch {
-      try {
-        await signIn('password', {
-          email: DEV_EMAIL,
-          password: DEV_PASSWORD,
-          name: 'Chairman - Izani Capital',
-          flow: 'signUp',
-        });
-      } catch (e: any) {
-        Alert.alert('Dev Login Failed', e?.message || 'Could not auto-login. Try manually.');
-        setDevLoading(false);
-        return;
-      }
-    }
-
-    try {
-      await setRole({ role: 'admin', adminCode: '2025' });
+      await signOut();
     } catch {}
+    setIsSignUp(false);
+    Alert.alert('Request submitted', 'Your account request is with the agency admin. You can sign in after it is approved.');
+  };
 
-    setDevLoading(false);
+  const showApprovalMessage = (message: string) => {
+    const normalized = message.toLowerCase();
+    return normalized.includes('approval') || normalized.includes('pending') || normalized.includes('declined');
   };
 
   const handleEmail = async () => {
@@ -111,22 +93,25 @@ export default function LoginScreen() {
         ...(isSignUp ? { name: name.trim() } : {}),
       };
       await signIn('password', authParams);
+      if (isSignUp) {
+        try {
+          await signOut();
+        } catch {}
+        setIsSignUp(false);
+        Alert.alert('Request submitted', 'Your account request is with the agency admin. You can sign in after it is approved.');
+      }
     } catch (e: any) {
       const msg = e?.message || 'Something went wrong.';
 
       if (!isSignUp && msg.toLowerCase().includes('invalidaccountid')) {
         try {
-          await signIn('password', {
-            email: email.trim().toLowerCase(),
-            password,
-            name: name.trim() || email.trim().split('@')[0],
-            flow: 'signUp',
-          });
-          setIsSignUp(true);
+          await submitAccountRequest(name.trim() || email.trim().split('@')[0]);
           return;
         } catch (retryError: any) {
           const retryMsg = retryError?.message || '';
-          if (retryMsg.toLowerCase().includes('already') || retryMsg.toLowerCase().includes('exist')) {
+          if (showApprovalMessage(retryMsg)) {
+            Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
+          } else if (retryMsg.toLowerCase().includes('already') || retryMsg.toLowerCase().includes('exist')) {
             Alert.alert('Incorrect Password', 'An account with this email exists but the password is incorrect. Please try again.');
           } else {
             Alert.alert('Sign In Failed', 'No account found with this email. Please sign up first.');
@@ -144,13 +129,20 @@ export default function LoginScreen() {
           });
           setIsSignUp(false);
           return;
-        } catch {
-          Alert.alert('Account Exists', 'An account with this email already exists. Please sign in and check your password.');
+        } catch (retryError: any) {
+          const retryMsg = retryError?.message || '';
+          if (showApprovalMessage(retryMsg)) {
+            Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
+          } else {
+            Alert.alert('Account Exists', 'An account with this email already exists. Please sign in and check your password.');
+          }
           return;
         }
       }
 
-      if (msg.toLowerCase().includes('invalid password') || msg.toLowerCase().includes('credentials')) {
+      if (showApprovalMessage(msg)) {
+        Alert.alert('Approval required', 'Your account request is still pending or was declined. You can sign in after an admin approves it.');
+      } else if (msg.toLowerCase().includes('invalid password') || msg.toLowerCase().includes('credentials')) {
         Alert.alert('Invalid Credentials', 'Please check your email and password.');
       } else if (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('securityerror')) {
         Alert.alert('Browser Restriction', 'Refresh the page and try again.');
@@ -180,18 +172,9 @@ export default function LoginScreen() {
             <View style={[st.shell, isDesktop ? st.shellDesktop : isTablet ? st.shellTablet : null]}>
               <View style={[st.heroPanel, isDesktop ? st.heroPanelDesktop : null]}>
                 <View style={st.brandRow}>
-                  <TouchableOpacity
-                    onLongPress={handleDevLogin}
-                    delayLongPress={800}
-                    activeOpacity={0.8}
-                    style={st.icon}
-                  >
-                    {devLoading ? (
-                      <ActivityIndicator color={C.gold} />
-                    ) : (
-                      <Ionicons name="diamond" size={36} color={C.gold} />
-                    )}
-                  </TouchableOpacity>
+                  <View style={st.icon}>
+                    <Ionicons name="diamond" size={36} color={C.gold} />
+                  </View>
                   <View style={st.brandTextWrap}>
                     <Text style={st.appName}>Diamond Angels</Text>
                     <Text style={st.tag}>South Africa&apos;s premier female talent agency platform</Text>
@@ -207,7 +190,7 @@ export default function LoginScreen() {
                     Book premium talent with a proper agency dashboard built for web.
                   </Text>
                   <Text style={[st.heroBody, isDesktop ? st.heroBodyDesktop : null]}>
-                    Create your account to access live client, talent and admin workflows in one place.
+                    Request access to Diamond Angels&apos; private talent platform. An agency admin must approve your account before you can sign in.
                   </Text>
                 </View>
 
@@ -244,7 +227,7 @@ export default function LoginScreen() {
                   <Text style={st.authTitle}>{isSignUp ? 'Get started' : 'Sign in to continue'}</Text>
                   <Text style={st.authSub}>
                     {isSignUp
-                      ? 'Create your account to access the live platform.'
+                      ? 'Submit an account request. You can sign in after an agency admin approves it.'
                       : 'Use your email and password to access your account.'}
                   </Text>
                 </View>

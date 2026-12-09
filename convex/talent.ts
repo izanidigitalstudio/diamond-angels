@@ -2,6 +2,7 @@ import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireAdmin, requireApprovedUser } from "./access";
 
 const talentProfileReturn = v.object({
   _id: v.id("talentProfiles"),

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator,
+  View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useMutation } from 'convex/react';
@@ -11,13 +11,11 @@ import { theme } from '../lib/theme';
 export default function RoleSelectScreen() {
   const setRole = useMutation(api.users.setRole);
   const [loading, setLoading] = useState(false);
-  const [showAdminInput, setShowAdminInput] = useState(false);
-  const [adminCode, setAdminCode] = useState('');
 
-  const handleSelect = async (role: string, code?: string) => {
+  const handleSelect = async (role: 'client' | 'talent') => {
     setLoading(true);
     try {
-      await setRole({ role, adminCode: code });
+      await setRole({ role });
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to set role');
     }
@@ -73,38 +71,7 @@ export default function RoleSelectScreen() {
             <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
           </TouchableOpacity>
 
-          {!showAdminInput ? (
-            <TouchableOpacity
-              style={styles.adminLink}
-              onPress={() => setShowAdminInput(true)}
-            >
-              <Text style={styles.adminLinkText}>Agency Admin Access</Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.adminSection}>
-              <TouchableOpacity
-                style={styles.adminCancelBtn}
-                onPress={() => { setShowAdminInput(false); setAdminCode(''); }}
-              >
-                <Ionicons name="close-circle" size={22} color={theme.colors.textMuted} />
-              </TouchableOpacity>
-              <TextInput
-                style={styles.adminInput}
-                placeholder="Enter admin code"
-                placeholderTextColor={theme.colors.textMuted}
-                value={adminCode}
-                onChangeText={setAdminCode}
-                secureTextEntry
-                autoCapitalize="characters"
-              />
-              <TouchableOpacity
-                style={styles.adminBtn}
-                onPress={() => handleSelect('admin', adminCode)}
-              >
-                <Text style={styles.adminBtnText}>Verify</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+
         </View>
       </SafeAreaView>
     </View>
@@ -135,22 +102,4 @@ const styles = StyleSheet.create({
   roleInfo: { flex: 1 },
   roleName: { fontSize: 17, fontWeight: '700', color: theme.colors.text, marginBottom: 4 },
   roleDesc: { fontSize: 13, color: theme.colors.textSecondary, lineHeight: 18 },
-  adminLink: { alignSelf: 'center', marginTop: 24, padding: 12 },
-  adminLinkText: { fontSize: 14, color: theme.colors.textMuted },
-  adminSection: {
-    flexDirection: 'row', marginTop: 20, gap: 12, alignItems: 'center',
-  },
-  adminCancelBtn: {
-    padding: 4,
-  },
-  adminInput: {
-    flex: 1, backgroundColor: theme.colors.inputBg, borderRadius: 12,
-    paddingHorizontal: 16, paddingVertical: 14, fontSize: 15,
-    color: theme.colors.text, borderWidth: 1, borderColor: theme.colors.border,
-  },
-  adminBtn: {
-    backgroundColor: theme.colors.primary, borderRadius: 12,
-    paddingHorizontal: 20, paddingVertical: 14,
-  },
-  adminBtnText: { fontSize: 15, fontWeight: '600', color: theme.colors.black },
 });
