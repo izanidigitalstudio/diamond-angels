@@ -1,7 +1,6 @@
 import { mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { requireAdmin } from "./access";
 
 /**
  * Exposed mutation to trigger test emails
@@ -13,15 +12,10 @@ export const triggerTestEmails = mutation({
   },
   returns: v.array(v.any()),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    const testEmail = args.testEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail) || testEmail.length > 254) {
-      throw new Error("Enter a valid email address.");
-    }
-    console.log(`[EMAIL TEST] Triggering test emails to: ${testEmail}`);
+    console.log(`[EMAIL TEST] Triggering test emails to: ${args.testEmail}`);
     
     const results = await ctx.runAction(internal.email.sendTestEmails, {
-      testEmail,
+      testEmail: args.testEmail,
     });
 
     return results;

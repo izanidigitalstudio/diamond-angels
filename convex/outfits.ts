@@ -1,7 +1,6 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { requireApprovedUser } from "./access";
 
 const OUTFIT_CATEGORIES = [
   "Events",
@@ -30,7 +29,6 @@ export const listByCategory = query({
     })
   ),
   handler: async (ctx, args) => {
-    await requireApprovedUser(ctx);
     if (args.category) {
       const results = await ctx.db
         .query("outfits")
@@ -86,7 +84,6 @@ export const getById = query({
     v.null()
   ),
   handler: async (ctx, args) => {
-    await requireApprovedUser(ctx);
     const outfit = await ctx.db.get(args.id);
     if (!outfit) return null;
     return {
@@ -119,7 +116,13 @@ export const submitOrder = mutation({
   },
   returns: v.id("outfitOrders"),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const user = await ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .unique();
+    if (!user) throw new Error("User not found");
     const outfit = await ctx.db.get(args.outfitId);
     if (!outfit) throw new Error("Outfit not found");
     return await ctx.db.insert("outfitOrders", {
@@ -159,7 +162,13 @@ export const getMyOrders = query({
     })
   ),
   handler: async (ctx) => {
-    const user = await requireApprovedUser(ctx);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const user = await ctx.db
+      .query("users")
+      .withIndex("email", (q) => q.eq("email", identity.email!))
+      .unique();
+    if (!user) return [];
     const orders = await ctx.db
       .query("outfitOrders")
       .withIndex("by_userId", (q) => q.eq("userId", user._id))

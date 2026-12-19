@@ -1,7 +1,8 @@
 import { query, mutation, internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { requireApprovedUser, requireAdmin } from "./access";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireAdmin, requireApprovedUser } from "./access";
 
 const talentProfileReturn = v.object({
   _id: v.id("talentProfiles"),
@@ -121,8 +122,11 @@ export const createProfile = mutation({
   },
   returns: v.id("talentProfiles"),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
-    const userId = user._id;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("User not found");
     if (user.role !== "talent") throw new Error("Only talent can create profiles");
 
     const existing = await ctx.db
@@ -176,40 +180,46 @@ export const updateProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
-    if (user.role !== "talent") throw new Error("Only talent can update their profile");
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
 
-    const profile = await ctx.db
+    const profiles = await ctx.db
       .query("talentProfiles")
-      .withIndex("by_userId", (q) => q.eq("userId", user._id))
-      .first();
-    if (!profile) throw new Error("Profile not found");
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .take(1);
+    if (profiles.length === 0) throw new Error("Profile not found");
 
-    const updates: Record<string, any> = {};
+    const updates: any = {};
     for (const [key, value] of Object.entries(args)) {
       if (value !== undefined) updates[key] = value;
     }
 
-    await ctx.db.patch(profile._id, updates);
+    await ctx.db.patch(profiles[0]._id, updates);
     return null;
   },
 });
 
 export const addMyPhoto = mutation({
-  args: { storageId: v.id("_storage") },
+  args: {
+    storageId: v.id("_storage"),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
-    if (user.role !== "talent") throw new Error("Only talent can manage profile photos");
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
 
-    const profile = await ctx.db
+    const profiles = await ctx.db
       .query("talentProfiles")
-      .withIndex("by_userId", (q) => q.eq("userId", user._id))
-      .first();
-    if (!profile) throw new Error("Profile not found");
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .take(1);
+    if (profiles.length === 0) throw new Error("Profile not found");
+
+    const profile = profiles[0];
     if (profile.photos.length >= 5) throw new Error("Maximum 5 photos allowed");
 
-    await ctx.db.patch(profile._id, { photos: [...profile.photos, args.storageId] });
+    await ctx.db.patch(profile._id, {
+      photos: [...profile.photos, args.storageId],
+    });
     return null;
   },
 });
@@ -220,9 +230,8 @@ export const removeMyPhoto = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
-    if (user.role !== "talent") throw new Error("Only talent can manage profile photos");
-    const userId = user._id;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
 
     const profiles = await ctx.db
       .query("talentProfiles")
@@ -246,12 +255,12 @@ export const getMyProfile = query({
   args: {},
   returns: v.union(talentProfileReturn, v.null()),
   handler: async (ctx) => {
-    const user = await requireApprovedUser(ctx);
-    if (user.role !== "talent") throw new Error("Only talent can view their profile");
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
 
     const profiles = await ctx.db
       .query("talentProfiles")
-      .withIndex("by_userId", (q) => q.eq("userId", user._id))
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
       .take(1);
     if (profiles.length === 0) return null;
 
@@ -265,12 +274,11 @@ export const getProfile = query({
   args: { profileId: v.id("talentProfiles") },
   returns: v.union(talentProfileReturn, v.null()),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+
     const profile = await ctx.db.get(args.profileId);
     if (!profile) return null;
-    if (profile.status !== "approved" && profile.userId !== user._id && user.role !== "admin") {
-      return null;
-    }
 
     const photoUrls = await resolvePhotoUrls(ctx, profile.photos);
     return formatProfile(profile, photoUrls);
@@ -283,7 +291,8 @@ export const listApprovedProfiles = query({
   },
   returns: v.array(talentProfileReturn),
   handler: async (ctx, args) => {
-    await requireApprovedUser(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
 
     let profiles;
     if (args.city) {
@@ -320,7 +329,11 @@ export const listPendingProfiles = query({
   args: {},
   returns: v.array(talentProfileReturn),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") return [];
 
     const profiles = await ctx.db
       .query("talentProfiles")
@@ -341,7 +354,11 @@ export const listAllProfiles = query({
   args: { status: v.optional(v.string()) },
   returns: v.array(talentProfileReturn),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") return [];
 
     let profiles;
     if (args.status) {
@@ -378,7 +395,12 @@ export const approveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -410,7 +432,12 @@ export const declineProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -443,7 +470,12 @@ export const reapproveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const updates: any = { status: "approved", declineReason: undefined };
     if (args.feedback) updates.adminNotes = args.feedback;
@@ -459,7 +491,12 @@ export const archiveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -478,7 +515,12 @@ export const unarchiveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -528,7 +570,11 @@ export const adminUpdateProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const { profileId, ...updates } = args;
     const cleanUpdates: any = {};
@@ -544,7 +590,11 @@ export const adminDeleteProfile = mutation({
   args: { profileId: v.id("talentProfiles") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -572,7 +622,11 @@ export const adminAddPhoto = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -592,7 +646,11 @@ export const adminRemovePhoto = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -616,7 +674,11 @@ export const adminReorderPhotos = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
@@ -642,7 +704,10 @@ export const updateDisplayOrder = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
     await ctx.db.patch(args.profileId, { displayOrder: args.displayOrder });
     return null;
   },
@@ -655,7 +720,10 @@ export const swapDisplayOrder = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const profileA = await ctx.db.get(args.profileIdA);
     const profileB = await ctx.db.get(args.profileIdB);
@@ -674,7 +742,10 @@ export const autoAssignDisplayOrder = mutation({
   args: {},
   returns: v.string(),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const approved = await ctx.db
       .query("talentProfiles")
@@ -701,7 +772,6 @@ export const seedDemoTalent = mutation({
   args: {},
   returns: v.string(),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
     // Clear all existing demo talent
     const existingProfiles = await ctx.db.query("talentProfiles").collect();
     for (const p of existingProfiles) {

@@ -1,4 +1,4 @@
-import { internalMutation, mutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 
 export const generateUploadUrl = internalMutation({
@@ -6,80 +6,6 @@ export const generateUploadUrl = internalMutation({
   returns: v.string(),
   handler: async (ctx) => {
     return await ctx.storage.generateUploadUrl();
-  },
-});
-
-export const submitTalentApplication = mutation({
-  args: {
-    firstName: v.string(),
-    lastName: v.string(),
-    email: v.string(),
-    phone: v.string(),
-    city: v.string(),
-    category: v.optional(v.string()),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const firstName = args.firstName.trim();
-    const lastName = args.lastName.trim();
-    const email = args.email.trim().toLowerCase();
-    const phone = args.phone.replace(/[\s\-()]/g, "");
-    const digits = phone.replace(/\D/g, "");
-    const city = args.city.trim();
-    const category = args.category?.trim();
-
-    if (!firstName || firstName.length > 80 || !lastName || lastName.length > 80) {
-      throw new Error("Enter a valid first and last name.");
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-      throw new Error("Enter a valid email address.");
-    }
-    if (!/^\+?\d{8,15}$/.test(phone) || digits.length < 8 || digits.length > 15) {
-      throw new Error("Enter a valid phone number with country code.");
-    }
-    if (city.length < 2 || city.length > 100) {
-      throw new Error("Enter a valid city.");
-    }
-    if (category && category.length > 80) {
-      throw new Error("Talent category must be 80 characters or fewer.");
-    }
-
-    const existingUser = await ctx.db
-      .query("users")
-      .withIndex("email", (q) => q.eq("email", email))
-      .first();
-    if (existingUser) {
-      throw new Error("An account with these details may already exist. Please check your details or contact the agency for help.");
-    }
-
-    const existingProfiles = await ctx.db.query("talentProfiles").collect();
-    const normalizedPhone = digits;
-    if (existingProfiles.some((profile) => profile.phone?.replace(/\D/g, "") === normalizedPhone)) {
-      throw new Error("An account with these details may already exist. Please check your details or contact the agency for help.");
-    }
-
-    const fullName = `${firstName} ${lastName}`;
-    const userId = await ctx.db.insert("users", {
-      name: fullName,
-      email,
-      phone,
-      role: "talent",
-      accessStatus: "pending",
-    });
-
-    await ctx.db.insert("talentProfiles", {
-      userId,
-      firstName,
-      lastName,
-      email,
-      phone,
-      city,
-      categories: category ? [category] : [],
-      photos: [],
-      status: "pending",
-    });
-
-    return null;
   },
 });
 
