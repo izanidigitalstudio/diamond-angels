@@ -294,7 +294,7 @@ function FloatingAdminButton({
 
   if (unlocked) {
     return (
-      <View style={[fabStyles.unlockedContainer, { bottom: 60 + insets.bottom }]}>
+      <View style={[fabStyles.unlockedContainer, { bottom: 76 + insets.bottom }]}>
         <View style={[fabStyles.badge, isSuper && fabStyles.badgeSuper]}>
           <Ionicons
             name={isSuper ? 'diamond' : 'shield-checkmark'}
@@ -323,10 +323,15 @@ function FloatingAdminButton({
 
   return (
     <TouchableOpacity
-      style={[fabStyles.lockedBtn, { bottom: 60 + insets.bottom }]}
+      style={[fabStyles.lockedBtn, { bottom: 76 + insets.bottom }]}
       onPress={onPress}
-      activeOpacity={0.7}
       onLongPress={onPress}
+      activeOpacity={0.7}
+      hitSlop={12}
+      accessibilityRole="button"
+      accessibilityLabel="Open admin access"
+      accessibilityHint="Enter your PIN to open admin tools"
+      testID="admin-access-lock"
     >
       <Ionicons name="lock-closed" size={14} color={theme.colors.textMuted} />
     </TouchableOpacity>
@@ -513,7 +518,7 @@ export default function AuthenticatedApp() {
 
   return (
     <AdminViewContext.Provider value={{ viewAs: effectiveRole, onSwitch: handleViewSwitch, isSuper: isSuperAdmin }}>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, position: 'relative' }}>
         {effectiveRole === 'admin' && <AdminNavigator isDesktop={isDesktop} restricted={isRestrictedAdmin} />}
         {effectiveRole === 'client' && <ClientNavigator isDesktop={isDesktop} />}
         {effectiveRole === 'talent' && <TalentNavigator isDesktop={isDesktop} />}
@@ -687,11 +692,13 @@ const pinStyles = StyleSheet.create({
 const fabStyles = StyleSheet.create({
   lockedBtn: {
     position: 'absolute', left: 16,
-    width: 36, height: 36, borderRadius: 18,
+    width: 48, height: 48, borderRadius: 24,
     backgroundColor: theme.colors.card,
     borderWidth: 1, borderColor: theme.colors.border,
     alignItems: 'center', justifyContent: 'center',
-    opacity: 0.6,
+    opacity: 0.8,
+    zIndex: 1000,
+    elevation: 1000,
   },
   unlockedContainer: {
     position: 'absolute', left: 16,
