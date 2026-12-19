@@ -11,11 +11,14 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthActions } from '@convex-dev/auth/react';
+import { useMutation } from 'convex/react';
+import { api } from '../convex/_generated/api';
 import { Ionicons } from '@expo/vector-icons';
 
 const C = {
@@ -42,22 +45,77 @@ const TRUST_POINTS = [
 export default function LoginScreen() {
   const { width } = useWindowDimensions();
   const { signIn } = useAuthActions();
+  const submitTalentApplication = useMutation(api.onboarding.submitTalentApplication);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [applicationOpen, setApplicationOpen] = useState(false);
+  const [applicationLoading, setApplicationLoading] = useState(false);
+  const [applicationSubmitted, setApplicationSubmitted] = useState(false);
+  const [application, setApplication] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    city: '',
+  });
 
   const isDesktop = width >= 1080;
   const isTablet = width >= 760;
 
   const requestAccess = async () => {
     const message = encodeURIComponent(
-      `Hi Diamond Angels, I would like to request access to view the Angels. My name is ____ and my email is ${email.trim() || '____'}.`
+      `Hi Diamond Angels, I would like to request access to view or book talent. My name is ____ and my email is ${email.trim() || '____'}.`
     );
     try {
       await Linking.openURL(`https://wa.me/27789410378?text=${message}`);
     } catch {
       Alert.alert('Unable to open WhatsApp', 'Please message the agency admin directly to request access.');
+    }
+  };
+
+  const closeApplication = () => {
+    setApplicationOpen(false);
+    setApplicationSubmitted(false);
+    setApplication({ firstName: '', lastName: '', email: '', phone: '', city: '' });
+  };
+
+  const handleTalentApplication = async () => {
+    const firstName = application.firstName.trim();
+    const lastName = application.lastName.trim();
+    const normalizedEmail = application.email.trim().toLowerCase();
+    const phone = application.phone.trim();
+    const phoneDigits = phone.replace(/\D/g, '');
+    const city = application.city.trim();
+
+    if (!firstName || !lastName || !normalizedEmail || !phone || !city) {
+      Alert.alert('Missing details', 'Complete your name, email, phone number, and city.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      Alert.alert('Check your email', 'Enter a valid email address.');
+      return;
+    }
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      Alert.alert('Check your phone number', 'Enter a phone number with country code.');
+      return;
+    }
+
+    setApplicationLoading(true);
+    try {
+      await submitTalentApplication({
+        firstName,
+        lastName,
+        email: normalizedEmail,
+        phone,
+        city,
+      });
+      setApplicationSubmitted(true);
+    } catch (error) {
+      Alert.alert('Could not submit application', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setApplicationLoading(false);
     }
   };
 
@@ -240,10 +298,31 @@ export default function LoginScreen() {
                   onPress={requestAccess}
                   activeOpacity={0.85}
                   accessibilityRole="button"
-                  accessibilityLabel="Request private platform access on WhatsApp"
+                  accessibilityLabel="Request client access to view or book talent on WhatsApp"
                 >
                   <Ionicons name="logo-whatsapp" size={19} color={C.success} />
-                  <Text style={st.whatsAppText}>Request access on WhatsApp</Text>
+                  <Text style={st.whatsAppText}>Client access via WhatsApp</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={st.talentApplicationButton}
+                  onPress={() => {
+                    setApplicationSubmitted(false);
+                    setApplicationOpen(true);
+                  }}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Apply to register as talent"
+                  accessibilityHint="Opens an application form. Admin approval is required before account access."
+                >
+                  <View style={st.talentApplicationIcon}>
+                    <Ionicons name="person-add-outline" size={18} color={C.gold} />
+                  </View>
+                  <View style={st.talentApplicationCopy}>
+                    <Text style={st.talentApplicationTitle}>Talent? Apply to join</Text>
+                    <Text style={st.talentApplicationSub}>Your application is reviewed before access is issued.</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={C.sub} />
                 </TouchableOpacity>
 
                 <View style={st.authHint}>
@@ -256,6 +335,148 @@ export default function LoginScreen() {
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
+
+        <Modal
+          visible={applicationOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={closeApplication}
+        >
+          <View style={st.applicationOverlay}>
+            <KeyboardAvoidingView
+              style={st.applicationKeyboard}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+              <View style={[st.applicationCard, isDesktop ? st.applicationCardDesktop : applicationSubmitted ? null : st.applicationCardMobile]}>
+                <View style={st.applicationHeaderRow}>
+                  <View style={st.applicationHeading}>
+                    <Text style={st.authEyebrow}>TALENT APPLICATION</Text>
+                    <Text style={st.authTitle}>{applicationSubmitted ? 'Application received' : 'Apply to join'}</Text>
+                  </View>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Close talent application"
+                    disabled={applicationLoading}
+                    onPress={closeApplication}
+                    style={st.applicationCloseButton}
+                  >
+                    <Ionicons name="close" size={22} color={C.sub} />
+                  </TouchableOpacity>
+                </View>
+
+                {applicationSubmitted ? (
+                  <View style={st.applicationSuccess}>
+                    <Ionicons name="checkmark-circle" size={46} color={C.success} />
+                    <Text style={st.applicationSuccessTitle}>Thank you for applying.</Text>
+                    <Text style={st.applicationSuccessText}>
+                      Your application is now with the Diamond Angels team for review. Account access is only issued after approval.
+                    </Text>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={closeApplication}
+                      style={st.mainBtn}
+                    >
+                      <Text style={st.mainBtnText}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={st.applicationFormShell}>
+                    <ScrollView
+                      style={isDesktop ? st.applicationFormScrollDesktop : st.applicationFormScroll}
+                      contentContainerStyle={st.applicationForm}
+                      keyboardShouldPersistTaps="handled"
+                      showsVerticalScrollIndicator={false}
+                    >
+                    <Text style={st.applicationIntro}>
+                      Share your details to apply. This form does not create login access; an admin reviews every application first.
+                    </Text>
+
+                    <View style={st.applicationField}>
+                      <Text style={st.applicationLabel}>First name</Text>
+                      <TextInput
+                        accessibilityLabel="First name"
+                        autoCapitalize="words"
+                        autoCorrect={false}
+                        onChangeText={(value) => setApplication((current) => ({ ...current, firstName: value }))}
+                        placeholder="First name"
+                        placeholderTextColor={C.muted}
+                        style={st.applicationInput}
+                        value={application.firstName}
+                      />
+                    </View>
+                    <View style={st.applicationField}>
+                      <Text style={st.applicationLabel}>Last name</Text>
+                      <TextInput
+                        accessibilityLabel="Last name"
+                        autoCapitalize="words"
+                        autoCorrect={false}
+                        onChangeText={(value) => setApplication((current) => ({ ...current, lastName: value }))}
+                        placeholder="Last name"
+                        placeholderTextColor={C.muted}
+                        style={st.applicationInput}
+                        value={application.lastName}
+                      />
+                    </View>
+                    <View style={st.applicationField}>
+                      <Text style={st.applicationLabel}>Email address</Text>
+                      <TextInput
+                        accessibilityLabel="Email address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="email-address"
+                        onChangeText={(value) => setApplication((current) => ({ ...current, email: value }))}
+                        placeholder="you@example.com"
+                        placeholderTextColor={C.muted}
+                        style={st.applicationInput}
+                        value={application.email}
+                      />
+                    </View>
+                    <View style={st.applicationField}>
+                      <Text style={st.applicationLabel}>Phone number with country code</Text>
+                      <TextInput
+                        accessibilityLabel="Phone number with country code"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="phone-pad"
+                        onChangeText={(value) => setApplication((current) => ({ ...current, phone: value }))}
+                        placeholder="+27 00 000 0000"
+                        placeholderTextColor={C.muted}
+                        style={st.applicationInput}
+                        value={application.phone}
+                      />
+                    </View>
+                    <View style={st.applicationField}>
+                      <Text style={st.applicationLabel}>City</Text>
+                      <TextInput
+                        accessibilityLabel="City"
+                        autoCapitalize="words"
+                        autoCorrect={false}
+                        onChangeText={(value) => setApplication((current) => ({ ...current, city: value }))}
+                        placeholder="City"
+                        placeholderTextColor={C.muted}
+                        style={st.applicationInput}
+                        value={application.city}
+                      />
+                    </View>
+                    </ScrollView>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={applicationLoading}
+                      onPress={handleTalentApplication}
+                      style={[st.mainBtn, st.applicationSubmitButton, applicationLoading && st.mainBtnDisabled]}
+                    >
+                      {applicationLoading ? (
+                        <ActivityIndicator color={C.black} />
+                      ) : (
+                        <Text style={st.mainBtnText}>Send application for review</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            </KeyboardAvoidingView>
+          </View>
+        </Modal>
       </SafeAreaView>
     </View>
   );
@@ -573,6 +794,90 @@ const st = StyleSheet.create({
     backgroundColor: C.card,
   },
   whatsAppText: { color: C.text, fontSize: 14, fontWeight: '700' },
+  talentApplicationButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 72,
+    marginTop: 10,
+    padding: 12,
+    backgroundColor: C.inputBg,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 14,
+  },
+  talentApplicationIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(201,168,76,0.12)',
+  },
+  talentApplicationCopy: { flex: 1, gap: 3 },
+  talentApplicationTitle: { color: C.text, fontSize: 14, fontWeight: '700' },
+  talentApplicationSub: { color: C.sub, fontSize: 12, lineHeight: 17 },
+  applicationOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+  },
+  applicationKeyboard: {
+    width: '100%',
+    maxHeight: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applicationCard: {
+    width: '100%',
+    maxWidth: 560,
+    maxHeight: '92%',
+    padding: 20,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 24,
+  },
+  applicationCardMobile: { height: '92%' },
+  applicationCardDesktop: { padding: 28 },
+  applicationHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  applicationHeading: { flex: 1 },
+  applicationCloseButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: C.inputBg,
+  },
+  applicationFormShell: { flex: 1, minHeight: 0 },
+  applicationFormScroll: { flex: 1, minHeight: 0 },
+  applicationFormScrollDesktop: { maxHeight: 620 },
+  applicationForm: { gap: 14, paddingBottom: 4 },
+  applicationSubmitButton: { marginTop: 12 },
+  applicationIntro: { color: C.sub, fontSize: 14, lineHeight: 21, marginBottom: 2 },
+  applicationField: { gap: 6 },
+  applicationLabel: { color: C.sub, fontSize: 13, fontWeight: '600' },
+  applicationInput: {
+    minHeight: 52,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 12,
+    backgroundColor: C.inputBg,
+    color: C.text,
+    fontSize: 15,
+  },
+  applicationSuccess: { alignItems: 'center', gap: 12, paddingVertical: 16 },
+  applicationSuccessTitle: { color: C.text, fontSize: 20, fontWeight: '700', textAlign: 'center' },
+  applicationSuccessText: { color: C.sub, fontSize: 14, lineHeight: 22, textAlign: 'center', marginBottom: 6 },
   authHint: {
     flexDirection: 'row',
     alignItems: 'center',
