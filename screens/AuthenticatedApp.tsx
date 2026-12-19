@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
+  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert,
   Modal, Pressable, Animated, Vibration, Platform, useWindowDimensions,
 } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -497,7 +497,13 @@ export default function AuthenticatedApp() {
   };
 
   const handleViewSwitch = (role: string) => {
-    if (role === 'admin' && user.role !== 'admin') return;
+    if (role === 'admin' && user.role !== 'admin') {
+      Alert.alert(
+        'Admin access unavailable',
+        'This account is not assigned the admin role. The PIN only unlocks the dashboard for admin accounts. Ask an existing admin to grant access, then sign out and back in.'
+      );
+      return;
+    }
     if (role === 'admin' && !adminUnlocked) {
       setShowPinModal(true);
       return;
