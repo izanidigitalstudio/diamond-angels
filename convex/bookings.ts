@@ -2,7 +2,6 @@ import { query, mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { requireApprovedUser, requireAdmin } from "./access";
 
 const bookingReturn = v.object({
   _id: v.id("bookingRequests"),
@@ -33,19 +32,12 @@ export const createBookingRequest = mutation({
   },
   returns: v.id("bookingRequests"),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
-    if (user.role !== "client") throw new Error("Only clients can create booking requests");
-    if (args.talentProfileIds.length === 0 || args.talentProfileIds.length > 50) {
-      throw new Error("Select between 1 and 50 approved talent profiles.");
-    }
-    if (new Set(args.talentProfileIds).size !== args.talentProfileIds.length) {
-      throw new Error("A talent profile can only be selected once.");
-    }
-    const selectedProfiles = await Promise.all(args.talentProfileIds.map((id) => ctx.db.get(id)));
-    if (selectedProfiles.some((profile) => !profile || profile.status !== "approved")) {
-      throw new Error("Bookings can only include approved talent.");
-    }
-    const userId = user._id;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "client")
+      throw new Error("Only clients can create booking requests");
 
     const bookingId = await ctx.db.insert("bookingRequests", {
       clientId: user._id,
@@ -96,7 +88,11 @@ export const listBookingRequests = query({
   args: { status: v.optional(v.string()) },
   returns: v.array(bookingReturn),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") return [];
 
     let bookings;
     if (args.status) {
@@ -156,8 +152,11 @@ export const getMyBookingRequests = query({
     })
   ),
   handler: async (ctx) => {
-    const user = await requireApprovedUser(ctx);
-    const userId = user._id;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    const user = await ctx.db.get(userId);
+    if (!user) return [];
 
     const bookings = await ctx.db
       .query("bookingRequests")
@@ -186,7 +185,12 @@ export const updateBookingStatus = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin")
+      throw new Error("Admin only");
 
     const booking = await ctx.db.get(args.bookingId);
     if (!booking) throw new Error("Booking not found");
@@ -267,12 +271,11 @@ export const getBookingTalent = query({
   args: { bookingId: v.id("bookingRequests") },
   returns: v.array(talentProfileBrief),
   handler: async (ctx, args) => {
-    const user = await requireApprovedUser(ctx);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+
     const booking = await ctx.db.get(args.bookingId);
     if (!booking) return [];
-    if (user.role !== "admin" && booking.clientId !== user._id) {
-      throw new Error("You do not have access to this booking.");
-    }
 
     const results = [];
     for (const profileId of booking.talentProfileIds) {
@@ -304,8 +307,10 @@ export const seedDemoBookings = mutation({
   args: {},
   returns: v.number(),
   handler: async (ctx) => {
-    const admin = await requireAdmin(ctx);
-    const userId = admin._id;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const user = await ctx.db.get(userId);
+    if (!user || user.role !== "admin") throw new Error("Admin only");
 
     const existing = await ctx.db.query("bookingRequests").take(1);
     if (existing.length > 0) return 0;

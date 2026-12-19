@@ -1,6 +1,5 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { requireAdmin } from "./access";
 
 // Public query - no auth required, for demo admin dashboard
 async function resolvePhotoUrls(ctx: any, photos: any[]) {
@@ -89,7 +88,6 @@ export const listProfiles = query({
   args: { status: v.optional(v.string()) },
   returns: v.array(profileReturn),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     let profiles;
     if (args.status) {
       profiles = await ctx.db
@@ -119,7 +117,6 @@ export const profileCounts = query({
     total: v.number(),
   }),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
     const pending = await ctx.db
       .query("talentProfiles")
       .withIndex("by_status", (q) => q.eq("status", "pending"))
@@ -153,7 +150,6 @@ export const approveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const updates: any = { status: "approved" };
     if (args.feedback) updates.adminNotes = args.feedback;
     await ctx.db.patch(args.profileId, updates);
@@ -168,7 +164,6 @@ export const declineProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     await ctx.db.patch(args.profileId, {
       status: "declined",
       declineReason: args.reason,
@@ -212,7 +207,6 @@ export const updateProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const { profileId, ...updates } = args;
     const cleanUpdates: any = {};
     for (const [key, value] of Object.entries(updates)) {
@@ -227,7 +221,6 @@ export const deleteProfile = mutation({
   args: { profileId: v.id("talentProfiles") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const profile = await ctx.db.get(args.profileId);
     if (!profile) throw new Error("Profile not found");
     for (const photoId of profile.photos) {
@@ -252,7 +245,6 @@ export const reapproveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const updates: any = { status: "approved", declineReason: undefined };
     if (args.feedback) updates.adminNotes = args.feedback;
     await ctx.db.patch(args.profileId, updates);
@@ -267,7 +259,6 @@ export const archiveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const updates: any = { status: "archived" };
     if (args.reason) updates.adminNotes = args.reason;
     await ctx.db.patch(args.profileId, updates);
@@ -282,7 +273,6 @@ export const unarchiveProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
     const updates: any = { status: "approved" };
     if (args.feedback) updates.adminNotes = args.feedback;
     await ctx.db.patch(args.profileId, updates);
@@ -298,7 +288,6 @@ export const bookingCounts = query({
     total: v.number(),
   }),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
     const pending = await ctx.db
       .query("bookingRequests")
       .withIndex("by_status", (q) => q.eq("status", "pending"))
@@ -320,7 +309,6 @@ export const gigCounts = query({
   args: {},
   returns: v.object({ open: v.number(), total: v.number() }),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
     const open = await ctx.db
       .query("gigs")
       .withIndex("by_status", (q) => q.eq("status", "open"))

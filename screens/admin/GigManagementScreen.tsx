@@ -406,10 +406,19 @@ function SmsComposeModal({ visible, gig, onClose, onLog }: {
             setSending(true);
             try {
               const result = await sendGigBriefSms({
-                recipients: recipients.map((recipient: any) => ({ profileId: recipient.profileId })),
+                recipients,
                 message: message.trim(),
                 gigTitle: gig?.title,
                 channel: 'sms',
+              });
+
+              // Also log locally
+              await onLog({
+                gigId: gig._id,
+                recipientIds: selectedTalent.map((t: any) => t._id),
+                recipientCount: selectedTalent.length,
+                message: message.trim(),
+                channel: 'clickatell_sms',
               });
 
               if (result.failed === 0) {

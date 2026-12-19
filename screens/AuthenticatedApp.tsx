@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
+  View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert,
   Modal, Pressable, Animated, Vibration, Platform, useWindowDimensions,
 } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -36,13 +36,12 @@ function createLazyScreen(loader: () => React.ComponentType<any>, label: string)
 
 const RoleSelectScreen = createLazyScreen(() => require('./RoleSelectScreen').default, 'role selection');
 const AccountAccessScreen = createLazyScreen(() => require('./AccountAccessScreen').default, 'account access status');
-const PasswordSetupScreen = createLazyScreen(() => require('./PasswordSetupScreen').default, 'password setup');
 const AdminDashboardScreen = createLazyScreen(() => require('./admin/AdminDashboardScreen').default, 'admin dashboard');
 const TalentManagementScreen = createLazyScreen(() => require('./admin/TalentManagementScreen').default, 'talent management');
 const BookingRequestsScreen = createLazyScreen(() => require('./admin/BookingRequestsScreen').default, 'booking requests');
 const GigManagementScreen = createLazyScreen(() => require('./admin/GigManagementScreen').default, 'gig management');
 const NoticesManagementScreen = createLazyScreen(() => require('./admin/NoticesManagementScreen').default, 'notices management');
-const AccessInvitesScreen = createLazyScreen(() => require('./admin/AccessInvitesScreen').default, 'member invitations');
+const AccountRequestsScreen = createLazyScreen(() => require('./admin/AccountRequestsScreen').default, 'account requests');
 const SearchTalentScreen = createLazyScreen(() => require('./client/SearchTalentScreen').default, 'talent search');
 const MySelectionsScreen = createLazyScreen(() => require('./client/MySelectionsScreen').default, 'client selections');
 const GigBoardScreen = createLazyScreen(() => require('./client/GigBoardScreen').default, 'gig board');
@@ -75,14 +74,14 @@ function getTabOptions(isDesktop: boolean) {
 }
 
 function AdminNavigator({ isDesktop, restricted }: { isDesktop: boolean; restricted: boolean }) {
-  const accessInvites = useQuery(api.invites.listMyInvites, restricted ? 'skip' : {});
+  const accessRequests = useQuery(api.users.listPendingAccountRequests, restricted ? 'skip' : {});
 
   return (
     <AdminTab.Navigator screenOptions={getTabOptions(isDesktop)}>
       <AdminTab.Screen name="Members" component={AdminDashboardScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="people" size={size} color={color} /> }} />
       {!restricted && <AdminTab.Screen name="Talent" component={TalentManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="person-add" size={size} color={color} /> }} />}
       {!restricted && <AdminTab.Screen name="Bookings" component={BookingRequestsScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="calendar" size={size} color={color} /> }} />}
-      {!restricted && <AdminTab.Screen name="Invite" component={AccessInvitesScreen} options={{ tabBarLabel: 'Invite', tabBarBadge: accessInvites?.filter((invite) => invite.status === 'active').length || undefined, tabBarIcon: ({ color, size }: any) => <Ionicons name="key" size={size} color={color} /> }} />}
+      {!restricted && <AdminTab.Screen name="Access" component={AccountRequestsScreen} options={{ tabBarLabel: 'Access', tabBarBadge: accessRequests?.length || undefined, tabBarIcon: ({ color, size }: any) => <Ionicons name="person-add" size={size} color={color} /> }} />}
       <AdminTab.Screen name="Gigs" component={GigManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="megaphone" size={size} color={color} /> }} />
       <AdminTab.Screen name="Notices" component={NoticesManagementScreen} options={{ tabBarIcon: ({ color, size }: any) => <Ionicons name="newspaper" size={size} color={color} /> }} />
     </AdminTab.Navigator>
@@ -453,8 +452,6 @@ export default function AuthenticatedApp() {
     return <AccountAccessScreen status={user.accessStatus} />;
   }
 
-  if (user?.mustSetPassword) return <PasswordSetupScreen />;
-
   // Show loading while we check for onboarded talent link
   if (!user?.role && !linkChecked) {
     return (
@@ -500,7 +497,13 @@ export default function AuthenticatedApp() {
   };
 
   const handleViewSwitch = (role: string) => {
-    if (role === 'admin' && user.role !== 'admin') return;
+    if (role === 'admin' && user.role !== 'admin') {
+      Alert.alert(
+        'Admin access unavailable',
+        'This account is not assigned the admin role. The PIN only unlocks the dashboard for admin accounts. Ask an existing admin to grant access, then sign out and back in.'
+      );
+      return;
+    }
     if (role === 'admin' && !adminUnlocked) {
       setShowPinModal(true);
       return;
